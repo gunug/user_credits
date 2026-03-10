@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>카카오 로그인 테스트</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f5f5f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+    .container { background: white; padding: 40px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); max-width: 500px; width: 100%; text-align: center; }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    p.desc { color: #666; margin-bottom: 30px; font-size: 14px; }
+    .btn-kakao { background: #FEE500; color: #000000; border: none; padding: 14px 24px; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; transition: opacity 0.2s; }
+    .btn-kakao:hover { opacity: 0.85; }
+    .btn-kakao svg { width: 20px; height: 20px; }
+    .btn-logout { background: #e74c3c; color: white; border: none; padding: 12px 24px; border-radius: 8px; font-size: 14px; cursor: pointer; width: 100%; margin-top: 12px; }
+    .btn-logout:hover { opacity: 0.85; }
+    .user-info { text-align: left; background: #f8f9fa; padding: 16px; border-radius: 8px; margin-top: 20px; font-size: 14px; line-height: 1.8; word-break: break-all; }
+    .user-info strong { color: #333; }
+    .status { margin-top: 16px; padding: 10px; border-radius: 6px; font-size: 13px; }
+    .status.success { background: #d4edda; color: #155724; }
+    .status.error { background: #f8d7da; color: #721c24; }
+    .status.loading { background: #fff3cd; color: #856404; }
+    .debug { margin-top: 16px; padding: 10px; background: #f0f0f0; border-radius: 6px; font-size: 11px; text-align: left; word-break: break-all; color: #666; max-height: 200px; overflow-y: auto; }
+    #login-section, #user-section { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>카카오 로그인 테스트</h1>
+    <p class="desc">Supabase + Kakao OAuth</p>
+
+    <div id="loading-section">
+      <div class="status loading">세션 확인 중...</div>
+    </div>
+
+    <div id="login-section">
+      <button class="btn-kakao" onclick="loginWithKakao()">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.48 3 2 6.36 2 10.44c0 2.62 1.74 4.93 4.38 6.24l-1.12 4.16c-.1.36.3.66.62.46l4.98-3.28c.37.04.74.06 1.14.06 5.52 0 10-3.36 10-7.64S17.52 3 12 3z"/></svg>
+        카카오로 로그인
+      </button>
+    </div>
+
+    <div id="user-section">
+      <div class="status success">로그인 성공!</div>
+      <div class="user-info" id="user-info"></div>
+      <button class="btn-logout" onclick="logout()">로그아웃</button>
+    </div>
+
+    <div id="status-msg"></div>
+    <div class="debug" id="debug-log"></div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://fnxifppjnzrhpapwmqlb.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZueGlmcHBqbnpyaHBhcHdtcWxiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMwMjc1MTAsImV4cCI6MjA4ODYwMzUxMH0.jmwIkYw42PPmAaErKzcmRNIPTAFwQhggPD1cMZuuvVc';
+
+    let sbClient;
+
+    function debugLog(msg) {
+      const el = document.getElementById('debug-log');
+      el.innerHTML += new Date().toLocaleTimeString() + ' - ' + msg + '<br>';
+      console.log(msg);
+    }
+
+    async function init() {
+      debugLog('URL: ' + window.location.href);
+      debugLog('Hash: ' + (window.location.hash || '(empty)'));
+      debugLog('Search: ' + (window.location.search || '(empty)'));
+
+      sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: {
+          detectSessionInUrl: true,
+          flowType: 'implicit'
+        }
+      });
+
+      debugLog('Supabase client created');
+
+      // Listen for auth state changes first
+      sbClient.auth.onAuthStateChange((event, session) => {
+        debugLog('Auth event: ' + event);
+        if (event === 'SIGNED_IN' && session) {
+          debugLog('User signed in: ' + session.user.id);
+          showUser(session.user);
+        } else if (event === 'SIGNED_OUT') {
+          showLogin();
+        } else if (event === 'TOKEN_REFRESHED' && session) {
+          debugLog('Token refreshed');
+          showUser(session.user);
+        }
+      });
+
+      // Check existing session
+      const { data, error } = await sbClient.auth.getSession();
+      debugLog('getSession result: ' + JSON.stringify({ hasSession: !!data?.session, error: error?.message || null }));
+
+      if (data?.session) {
+        showUser(data.session.user);
+      } else {
+        showLogin();
+      }
+    }
+
+    async function loginWithKakao() {
+      showStatus('카카오 로그인 중...', 'loading');
+      const { data, error } = await sbClient.auth.signInWithOAuth({
+        provider: 'kakao',
+        options: {
+          redirectTo: window.location.origin + window.location.pathname
+        }
+      });
+      debugLog('signInWithOAuth: ' + JSON.stringify({ url: data?.url, error: error?.message || null }));
+      if (error) {
+        showStatus('로그인 실패: ' + error.message, 'error');
+      }
+    }
+
+    async function logout() {
+      await sbClient.auth.signOut();
+      showLogin();
+    }
+
+    function showLogin() {
+      document.getElementById('loading-section').style.display = 'none';
+      document.getElementById('login-section').style.display = 'block';
+      document.getElementById('user-section').style.display = 'none';
+    }
+
+    function showUser(user) {
+      document.getElementById('loading-section').style.display = 'none';
+      document.getElementById('login-section').style.display = 'none';
+      document.getElementById('user-section').style.display = 'block';
+      document.getElementById('user-info').innerHTML =
+        '<strong>ID:</strong> ' + user.id + '<br>' +
+        '<strong>Email:</strong> ' + (user.email || 'N/A') + '<br>' +
+        '<strong>Provider:</strong> ' + (user.app_metadata?.provider || 'N/A') + '<br>' +
+        '<strong>이름:</strong> ' + (user.user_metadata?.full_name || user.user_metadata?.name || user.user_metadata?.preferred_username || 'N/A') + '<br>' +
+        '<strong>아바타:</strong> ' + (user.user_metadata?.avatar_url ? '<img src="' + user.user_metadata.avatar_url + '" width="40" style="border-radius:50%;vertical-align:middle;">' : 'N/A') + '<br>' +
+        '<strong>생성일:</strong> ' + new Date(user.created_at).toLocaleString('ko-KR');
+    }
+
+    function showStatus(msg, type) {
+      const el = document.getElementById('status-msg');
+      el.innerHTML = '<div class="status ' + type + '">' + msg + '</div>';
+    }
+
+    init();
+  </script>
+</body>
+</html>
